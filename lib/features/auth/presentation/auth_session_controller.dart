@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../domain/auth_session.dart';
+import 'auth_controller.dart';
 
 /// Estado global de sesión (roles/permisos + datos básicos del usuario).
 ///
@@ -21,5 +22,11 @@ class AuthSessionController extends Notifier<AuthSession> {
 
   void clear() {
     state = AuthSession.empty();
+  }
+
+  /// Carga/asegura sesión (roles/permisos) usando el bootstrap del AuthController.
+  /// Seguro llamarlo varias veces.
+  Future<void> bootstrap() async {
+    await ref.read(authControllerProvider.notifier).bootstrap();
   }
 }

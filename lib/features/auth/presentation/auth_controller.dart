@@ -1,6 +1,8 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../core/storage/secure_storage_service.dart';
+import '../../../core/storage/token_storage.dart';
 import '../../../core/utils/api_result.dart';
 import '../data/auth_repository.dart';
 import '../data/auth_providers.dart';
@@ -13,7 +15,7 @@ final authControllerProvider =
 
 class AuthController extends AutoDisposeAsyncNotifier<void> {
   late final AuthRepository _repo;
-  late final SecureStorageService _storage;
+  late final TokenStorage _storage;
 
   bool _bootstrapped = false;
 
@@ -23,7 +25,7 @@ class AuthController extends AutoDisposeAsyncNotifier<void> {
     _storage = ref.read(storageProvider);
   }
 
-  Future<ApiResult<String>> login(String email, String password) async {
+  Future<ApiResult<dynamic>> login(String email, String password) async {
     state = const AsyncLoading();
 
     final result = await _repo.login(email: email, password: password);
@@ -33,33 +35,35 @@ class AuthController extends AutoDisposeAsyncNotifier<void> {
       return result;
     }
 
-    // 1) Guardar token
+    // 1) Guardar token (esto sí debe completarse antes de navegar)
     await _storage.saveToken(result.data!);
 
-    // 2) Traer /profile para roles/permisos
-    try {
-      final prof = await _repo.profile();
-      if (prof.success && prof.data != null) {
-        final session = _parseSessionFromProfile(prof.data!);
+    // 2) UX rápida: seteamos sesión mínima ya (al menos email) para que Drawer/
+    //    UI no quede "vacía" mientras llega /profile.
+    ref
+        .read(authSessionProvider.notifier)
+        .setSession(
+          AuthSession(
+            nombreCompleto: null,
+            email: email,
+            roles: const [],
+            permissions: const [],
+          ),
+        );
 
-        // Validación de rol: si no logramos identificar roles/permisos,
-        // limpiamos token y devolvemos error (evita que se muestre "Cliente" por defecto).
-        final validated = _validateAndNormalizeRole(session);
-        if (validated == null) {
-          await _storage.deleteToken();
-          ref.read(authSessionProvider.notifier).clear();
-          state = const AsyncData(null);
-          return ApiResult<String>(
-            success: false,
-            message: 'No se pudo identificar el rol del usuario.',
-          );
+    // 3) Traer /profile en segundo plano (NO bloquea el login)
+    unawaited(() async {
+      try {
+        final prof = await _repo.profile();
+        if (prof.success && prof.data != null) {
+          final session = _parseSessionFromProfile(prof.data!);
+          final normalized = _normalizeRoleIfNeeded(session);
+          ref.read(authSessionProvider.notifier).setSession(normalized);
         }
-
-        ref.read(authSessionProvider.notifier).setSession(validated);
+      } catch (_) {
+        // no-op
       }
-    } catch (_) {
-      // Si falla /profile, dejamos pasar (pero el dashboard podría no mostrar rol).
-    }
+    }());
 
     state = const AsyncData(null);
     return result;
@@ -72,7 +76,7 @@ class AuthController extends AutoDisposeAsyncNotifier<void> {
     _bootstrapped = true;
 
     try {
-      final token = await _storage.getToken();
+      final token = await _storage.readToken();
       if (token == null || token.isEmpty) return;
 
       final prof = await _repo.profile();
@@ -86,13 +90,16 @@ class AuthController extends AutoDisposeAsyncNotifier<void> {
   }
 
   Future<void> logout() async {
-    try {
-      await _repo.logout();
-    } catch (_) {
-      // no-op
-    }
+    // 1) Cortamos la sesión local inmediatamente (UI rápida)
     await _storage.deleteToken();
     ref.read(authSessionProvider.notifier).clear();
+
+    // 2) Avisamos al backend en segundo plano (si falla, no bloquea la UX)
+    unawaited(
+      _repo.logout().catchError((_) {
+        // no-op
+      }),
+    );
   }
 
   AuthSession _parseSessionFromProfile(Map<String, dynamic> json) {
@@ -113,7 +120,7 @@ class AuthController extends AutoDisposeAsyncNotifier<void> {
         ?.toString();
     final email = (user['email'] ?? user['correo'])?.toString();
 
-    List<String> _normalizeList(
+    List<String> normalizeList(
       dynamic raw, {
       List<String> keys = const [
         'name',
@@ -161,42 +168,42 @@ class AuthController extends AutoDisposeAsyncNotifier<void> {
     }
 
     final roles = <String>{
-      ..._normalizeList(
+      ...normalizeList(
         data['roles'],
         keys: const ['name', 'nombre', 'role', 'rol'],
       ),
-      ..._normalizeList(
+      ...normalizeList(
         data['role'],
         keys: const ['name', 'nombre', 'role', 'rol'],
       ),
-      ..._normalizeList(
+      ...normalizeList(
         user['roles'],
         keys: const ['name', 'nombre', 'role', 'rol'],
       ),
-      ..._normalizeList(
+      ...normalizeList(
         user['role'],
         keys: const ['name', 'nombre', 'role', 'rol'],
       ),
-      ..._normalizeList(
+      ...normalizeList(
         user['rol'],
         keys: const ['name', 'nombre', 'role', 'rol'],
       ),
     }.toList();
 
     final permissions = <String>{
-      ..._normalizeList(
+      ...normalizeList(
         data['permissions'],
         keys: const ['name', 'permiso', 'permission'],
       ),
-      ..._normalizeList(
+      ...normalizeList(
         data['permisos'],
         keys: const ['name', 'permiso', 'permission'],
       ),
-      ..._normalizeList(
+      ...normalizeList(
         user['permissions'],
         keys: const ['name', 'permiso', 'permission'],
       ),
-      ..._normalizeList(
+      ...normalizeList(
         user['permisos'],
         keys: const ['name', 'permiso', 'permission'],
       ),
@@ -210,13 +217,13 @@ class AuthController extends AutoDisposeAsyncNotifier<void> {
     );
   }
 
-  /// - Si el backend manda rol "Cliente" pero los permisos corresponden a Admin,
-  ///   normalizamos a "Administrador".
-  /// - Si no hay roles ni permisos, devolvemos null (sesión inválida).
-  AuthSession? _validateAndNormalizeRole(AuthSession s) {
+  /// Normaliza roles cuando el backend manda "Cliente" pero por permisos es Admin.
+  /// O cuando no hay roles pero sí hay permisos que indican Admin.
+  ///
+  /// Nota: **No** bloquea login si no hay roles/permisos.
+  AuthSession _normalizeRoleIfNeeded(AuthSession s) {
     final hasAnyRole = s.roles.isNotEmpty;
     final hasAnyPerm = s.permissions.isNotEmpty;
-    if (!hasAnyRole && !hasAnyPerm) return null;
 
     final lowerRoles = s.roles.map((e) => e.toLowerCase()).toList();
     final isCliente = lowerRoles.any((r) => r.contains('cliente'));
@@ -227,7 +234,7 @@ class AuthController extends AutoDisposeAsyncNotifier<void> {
     }
 
     // Si no hay roles pero sí admin por permisos
-    if (!hasAnyRole && s.isAdmin) {
+    if (!hasAnyRole && hasAnyPerm && s.isAdmin) {
       return s.copyWith(roles: const ['Administrador']);
     }
 

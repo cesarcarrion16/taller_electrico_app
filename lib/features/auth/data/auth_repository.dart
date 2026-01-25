@@ -34,7 +34,7 @@ class AuthRepository {
     return null;
   }
 
-  Future<ApiResult<String>> login({
+  Future<ApiResult<dynamic>> login({
     required String email,
     required String password,
   }) async {
@@ -44,29 +44,61 @@ class AuthRepository {
         data: {'email': email, 'password': password},
       );
 
-      final json = response.data as Map<String, dynamic>;
-      final token = _extractToken(json);
+      final data = response.data;
+      if (data is! Map<String, dynamic>) {
+        return ApiResult(
+          success: false,
+          message: 'Respuesta inválida del servidor',
+        );
+      }
+
+      final token = _extractToken(data);
 
       if (token == null || token.isEmpty) {
         return ApiResult(
           success: false,
           message: 'Token no recibido',
           // Para depurar rápido en UI si algo vuelve a fallar
-          data: json.toString(),
+          data: data.toString(),
         );
       }
 
       return ApiResult(
         success: true,
-        message: json['message']?.toString(),
+        message: data['message']?.toString(),
         data: token,
       );
     } on DioException catch (e) {
+      final status = e.response?.statusCode;
       final data = e.response?.data;
-      if (data is Map<String, dynamic>) {
-        return ApiResult.fromJson(data);
+
+      // 401/422 suelen ser credenciales inválidas en Laravel.
+      if (status == 401 || status == 422) {
+        return ApiResult(success: false, message: 'INVALID_CREDENTIALS');
       }
-      return ApiResult(success: false, message: e.message);
+
+      // Si el backend devolvió un ApiResult compatible, lo respetamos.
+      if (data is Map<String, dynamic>) {
+        final parsed = ApiResult.fromJson(data);
+        // Si por alguna razón viene sin mensaje, damos uno útil.
+        return parsed.message == null || parsed.message!.trim().isEmpty
+            ? ApiResult(
+                success: false,
+                message: 'No se pudo conectar al servidor',
+              )
+            : parsed;
+      }
+
+      // Timeouts / red / CORS
+      final msg =
+          e.type == DioExceptionType.connectionTimeout ||
+              e.type == DioExceptionType.sendTimeout ||
+              e.type == DioExceptionType.receiveTimeout
+          ? 'Tiempo de espera agotado. Verificá tu conexión y la URL del servidor.'
+          : (e.message ?? 'No se pudo conectar al servidor');
+      return ApiResult(success: false, message: msg);
+    } catch (e) {
+      return ApiResult(success: false, message: e.toString());
     }
   }
 
@@ -78,9 +110,16 @@ class AuthRepository {
       final response = await _dio.post('/api/auth/register', data: payload);
       final json = response.data;
       if (json is Map<String, dynamic>) {
-        return ApiResult(success: true, message: json['message']?.toString(), data: json);
+        return ApiResult(
+          success: true,
+          message: json['message']?.toString(),
+          data: json,
+        );
       }
-      return ApiResult(success: false, message: 'Respuesta inválida del servidor');
+      return ApiResult(
+        success: false,
+        message: 'Respuesta inválida del servidor',
+      );
     } on DioException catch (e) {
       final data = e.response?.data;
       if (data is Map<String, dynamic>) {
@@ -96,9 +135,16 @@ class AuthRepository {
       final response = await _dio.get('/api/auth/profile');
       final json = response.data;
       if (json is Map<String, dynamic>) {
-        return ApiResult(success: true, message: json['message']?.toString(), data: json);
+        return ApiResult(
+          success: true,
+          message: json['message']?.toString(),
+          data: json,
+        );
       }
-      return ApiResult(success: false, message: 'Respuesta inválida del servidor');
+      return ApiResult(
+        success: false,
+        message: 'Respuesta inválida del servidor',
+      );
     } on DioException catch (e) {
       final data = e.response?.data;
       if (data is Map<String, dynamic>) {

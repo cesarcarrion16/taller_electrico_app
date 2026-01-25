@@ -1,16 +1,12 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'config/env.dart';
 import 'network/dio_client.dart';
-import 'storage/secure_storage_service.dart';
+import 'storage/token_storage_impl.dart';
 
-final storageProvider = Provider<SecureStorageService>(
-  (ref) => SecureStorageService(),
-);
+final storageProvider = Provider<TokenStorageImpl>((ref) => TokenStorageImpl());
 
 final baseUrlProvider = Provider<String>((ref) {
-  if (kIsWeb) return Env.baseUrl;
   return Env.baseUrl;
 });
 
