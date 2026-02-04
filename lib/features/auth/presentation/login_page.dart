@@ -88,7 +88,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                       fit: BoxFit.contain,
                     ),
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 30),
 
                   Text(
                     'Iniciar sesión',

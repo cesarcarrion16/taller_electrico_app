@@ -12,29 +12,44 @@ class ThemePillToggle extends ConsumerWidget {
     final themeMode = ref.watch(themeModeProvider); // ThemeMode
     final isDark = themeMode == ThemeMode.dark;
 
-    return Container(
-      padding: const EdgeInsets.all(4),
-      decoration: BoxDecoration(
-        color: AppColors.darkBar.withOpacity(0.65), // base pill (gris/azulado)
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: Colors.white.withOpacity(0.08)),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          _PillOption(
-            label: 'Light',
-            icon: Icons.wb_sunny_outlined,
-            selected: !isDark,
-            onTap: () => ref.read(themeModeProvider.notifier).setLight(),
-          ),
-          _PillOption(
-            label: 'Dark',
-            icon: Icons.nightlight_round,
-            selected: isDark,
-            onTap: () => ref.read(themeModeProvider.notifier).setDark(),
-          ),
-        ],
+    final toggle = () {
+      final notifier = ref.read(themeModeProvider.notifier);
+      if (isDark) {
+        notifier.setLight();
+      } else {
+        notifier.setDark();
+      }
+    };
+
+    return InkWell(
+      borderRadius: BorderRadius.circular(999),
+      onTap: toggle,
+      child: Container(
+        padding: const EdgeInsets.all(4),
+        decoration: BoxDecoration(
+          color: AppColors.darkBar.withOpacity(
+            0.65,
+          ), // base pill (gris/azulado)
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: Colors.white.withOpacity(0.08)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _PillOption(
+              label: 'Light',
+              icon: Icons.wb_sunny_outlined,
+              selected: !isDark,
+              onTap: toggle,
+            ),
+            _PillOption(
+              label: 'Dark',
+              icon: Icons.nightlight_round,
+              selected: isDark,
+              onTap: toggle,
+            ),
+          ],
+        ),
       ),
     );
   }

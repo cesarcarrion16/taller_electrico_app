@@ -31,7 +31,7 @@ void main() {
 // This ensures MyApp is a class with a counter and a FloatingActionButton
 // matching the expectations of the test.
 class MyApp extends StatefulWidget {
-  const MyApp({Key? key}) : super(key: key);
+  const MyApp({super.key});
 
   @override
   State<MyApp> createState() => _MyAppState();
